@@ -42,6 +42,8 @@
 static dcmi_Config_t   UtDcmi_Get_MinimalConfig        ( void );
 static void             UtDcmi_Force_Initialized        ( dcmi_CaptureState_t captureState,
                                                            dcmi_FunctionState_t cropActive );
+static gpdma_RequestState_t UtDcmi_GpdmaInitStub        ( gpdma_ConfigStruct_t * const configStruct, int callCnt );
+static void             UtDcmi_Expect_CaptureStart      ( dcmi_Pixel_t * const buffer );
 #endif /* DCMI */
 
 /* ========================== SYMBOLIC CONSTANTS ============================= */
@@ -102,6 +104,13 @@ static void             UtDcmi_Force_Initialized        ( dcmi_CaptureState_t ca
 
 /** Value of the output parameters of the peripheral check test, proves that they stay unchanged */
 #define UT_DCMI_UNTOUCHED_VALUE                                       ( 77u )
+
+/* ========================== LOCAL VARIABLES =============================== */
+
+#if defined(DCMI)
+/** Transfer execution mode passed to Gpdma_Init (recorded by UtDcmi_GpdmaInitStub) */
+static gpdma_XferExecMode_t utDcmi_ExecMode = GPDMA_XFER_EXEC_MODES_CNT;
+#endif /* DCMI */
 
 /* ============================ TEST FIXTURE ================================ */
 
@@ -1064,6 +1073,94 @@ void Ut_Dcmi_NoPeripheral_AllFunctions_ReturnError( void )
 #endif /* DCMI */
 }
 
+/* ============================ BUFFER MODE ================================= */
+
+/**
+ * \brief   Dcmi_Set_CaptureStart() forwards DCMI_BUFFER_LINEAR as the blocking Gpdma execution mode.
+ *
+ * \par Expected results
+ * - Gpdma_Init gets GPDMA_XFER_EXEC_BLOCKING (one frame, the channel stops after it).
+ */
+void Ut_Dcmi_Set_CaptureStart_BufferLinear_ChannelStopsAfterFrame( void )
+{
+#if defined(DCMI)
+    dcmi_Pixel_t          buffer[ UT_DCMI_BUFFER_SIZE_BYTE ];
+    dcmi_InstanceData_t * instance = DCMI_NULL_PTR;
+
+    UtDcmi_Force_Initialized( DCMI_STATE_IDLE, DCMI_FUNCTION_INACTIVE );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, DcmiPriv_Get_Instance( &instance ) );
+    instance->Config.BufferMode = DCMI_BUFFER_LINEAR;
+
+    UtDcmi_Expect_CaptureStart( buffer );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, Dcmi_Set_CaptureStart( buffer, UT_DCMI_BUFFER_SIZE_BYTE ) );
+    TEST_ASSERT_EQUAL( GPDMA_XFER_EXEC_BLOCKING, utDcmi_ExecMode );
+#else
+    TEST_IGNORE_MESSAGE( "No DCMI peripheral on this line" );
+#endif /* DCMI */
+}
+
+
+/**
+ * \brief   Dcmi_Set_CaptureStart() forwards DCMI_BUFFER_CIRCULAR as the continuous Gpdma execution mode.
+ *
+ * \par Expected results
+ * - Gpdma_Init gets GPDMA_XFER_EXEC_CONTINUOUS (the channel restarts the buffer at every frame).
+ */
+void Ut_Dcmi_Set_CaptureStart_BufferCircular_ChannelContinues( void )
+{
+#if defined(DCMI)
+    dcmi_Pixel_t          buffer[ UT_DCMI_BUFFER_SIZE_BYTE ];
+    dcmi_InstanceData_t * instance = DCMI_NULL_PTR;
+
+    UtDcmi_Force_Initialized( DCMI_STATE_IDLE, DCMI_FUNCTION_INACTIVE );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, DcmiPriv_Get_Instance( &instance ) );
+    instance->Config.BufferMode = DCMI_BUFFER_CIRCULAR;
+
+    UtDcmi_Expect_CaptureStart( buffer );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, Dcmi_Set_CaptureStart( buffer, UT_DCMI_BUFFER_SIZE_BYTE ) );
+    TEST_ASSERT_EQUAL( GPDMA_XFER_EXEC_CONTINUOUS, utDcmi_ExecMode );
+#else
+    TEST_IGNORE_MESSAGE( "No DCMI peripheral on this line" );
+#endif /* DCMI */
+}
+
+
+/**
+ * \brief   Dcmi_Deinit() releases the Gpdma channel, the next capture after a new initialization
+ *          configures it again (new buffer mode / channel).
+ *
+ * \par Expected results
+ * - Dcmi_Deinit() calls Gpdma_Deinit() and Gpdma_Set_InterruptInactive() for the channel.
+ * - The next Dcmi_Set_CaptureStart() calls Gpdma_Init() again with the new buffer mode.
+ */
+void Ut_Dcmi_Deinit_DmaChannelReleased_NextCaptureConfiguresAgain( void )
+{
+#if defined(DCMI)
+    dcmi_Pixel_t          buffer[ UT_DCMI_BUFFER_SIZE_BYTE ];
+    dcmi_InstanceData_t * instance = DCMI_NULL_PTR;
+
+    UtDcmi_Force_Initialized( DCMI_STATE_IDLE, DCMI_FUNCTION_INACTIVE );
+    UtDcmi_Expect_CaptureStart( buffer );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, Dcmi_Set_CaptureStart( buffer, UT_DCMI_BUFFER_SIZE_BYTE ) );
+
+    Gpdma_Set_ChannelInactive_ExpectAndReturn( GPDMA_PERIPH_1, GPDMA_CHANNEL_0, GPDMA_REQUEST_OK );
+    Gpdma_Deinit_ExpectAndReturn( GPDMA_PERIPH_1, GPDMA_CHANNEL_0, GPDMA_REQUEST_OK );
+    Gpdma_Set_InterruptInactive_ExpectAndReturn( GPDMA_PERIPH_1, GPDMA_CHANNEL_0, GPDMA_REQUEST_OK );
+    Nvic_Set_PeriphIrq_Inactive_ExpectAnyArgsAndReturn( NVIC_REQUEST_OK );
+    Rcc_Set_PeriphInactive_ExpectAnyArgsAndReturn( RCC_REQUEST_OK );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, Dcmi_Deinit() );
+
+    UtDcmi_Force_Initialized( DCMI_STATE_IDLE, DCMI_FUNCTION_INACTIVE );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, DcmiPriv_Get_Instance( &instance ) );
+    instance->Config.BufferMode = DCMI_BUFFER_CIRCULAR;
+    UtDcmi_Expect_CaptureStart( buffer );
+    TEST_ASSERT_EQUAL( DCMI_REQUEST_OK, Dcmi_Set_CaptureStart( buffer, UT_DCMI_BUFFER_SIZE_BYTE ) );
+    TEST_ASSERT_EQUAL( GPDMA_XFER_EXEC_CONTINUOUS, utDcmi_ExecMode );
+#else
+    TEST_IGNORE_MESSAGE( "No DCMI peripheral on this line" );
+#endif /* DCMI */
+}
+
 /* =========================== LOCAL HELPER FUNCTIONS ============================ */
 
 #if defined(DCMI)
@@ -1113,6 +1210,38 @@ static void UtDcmi_Force_Initialized( dcmi_CaptureState_t captureState, dcmi_Fun
     instance->Config.IrqPriority = UT_DCMI_IRQ_PRIO;
     instance->Config.FrameCallback = DCMI_NULL_PTR;
     instance->Config.ErrorCallback = DCMI_NULL_PTR;
+}
+
+
+/**
+ * \brief Gpdma_Init stub: records the transfer execution mode of the channel configuration.
+ */
+static gpdma_RequestState_t UtDcmi_GpdmaInitStub( gpdma_ConfigStruct_t * const configStruct, int callCnt )
+{
+    (void)callCnt;
+    utDcmi_ExecMode = configStruct->TransferExecMode;
+
+    return ( GPDMA_REQUEST_OK );
+}
+
+
+/**
+ * \brief Expectations of the first Dcmi_Set_CaptureStart() of an initialization: the Gpdma channel
+ *        is configured (Gpdma_Init recorded by UtDcmi_GpdmaInitStub) and armed for \p buffer.
+ */
+static void UtDcmi_Expect_CaptureStart( dcmi_Pixel_t * const buffer )
+{
+    Gpdma_Get_DefaultConfig_ExpectAnyArgsAndReturn( GPDMA_REQUEST_OK );
+    Gpdma_Init_StubWithCallback( UtDcmi_GpdmaInitStub );
+    Gpdma_Set_InterruptActive_ExpectAnyArgsAndReturn( GPDMA_REQUEST_OK );
+    Gpdma_Set_BlockSize_ExpectAnyArgsAndReturn( GPDMA_REQUEST_OK );
+    Gpdma_Set_BlockRepeatCount_ExpectAnyArgsAndReturn( GPDMA_REQUEST_OK );
+    Gpdma_Set_DestinationAddr_ExpectAndReturn( GPDMA_PERIPH_1,
+                                               GPDMA_CHANNEL_0,
+                                               (gpdma_DstAddr_t)buffer,
+                                               GPDMA_REQUEST_OK );
+    Cache_Set_InvalidateRange_ExpectAnyArgsAndReturn( CACHE_REQUEST_OK );
+    Gpdma_Set_ChannelActive_ExpectAnyArgsAndReturn( GPDMA_REQUEST_OK );
 }
 
 #endif /* DCMI */

@@ -75,10 +75,10 @@ static void                Dcmi_Isr                  ( void );
                                                      DCMI_IER_LINE_IE    )
 
 /** Gpdma errors reported by the module as \ref DCMI_ERROR_DMA */
-#define DCMI_DMA_ERROR_MASK                        ( GPDMA_ERROR_TRANSFER      | \
-                                                      GPDMA_ERROR_CONFIG_UPDATE | \
-                                                      GPDMA_ERROR_CONFIG_ERROR  | \
-                                                      GPDMA_ERROR_TRIG_OVERRUN    )
+#define DCMI_DMA_ERROR_MASK                        ( (gpdma_ErrorMaskId_t)( (uint32_t)GPDMA_ERROR_TRANSFER      | \
+                                                                            (uint32_t)GPDMA_ERROR_CONFIG_UPDATE | \
+                                                                            (uint32_t)GPDMA_ERROR_CONFIG_ERROR  | \
+                                                                            (uint32_t)GPDMA_ERROR_TRIG_OVERRUN    ) )
 
 /* =============================== MACROS =================================== */
 
@@ -1112,8 +1112,18 @@ static dcmi_RequestState_t DcmiPriv_Dma_Init( void )
     dmaConfig.PeriphId            = (gpdma_PeriphId_t)dcmi_Instance.Config.DmaPeriphId;
     dmaConfig.ChannelId           = (gpdma_ChannelId_t)dcmi_Instance.Config.DmaChannelId;
     dmaConfig.ChannelPrio         = (gpdma_Priority_t)dcmi_Instance.Config.DmaPriority;
-    dmaConfig.TransferExecMode    = GPDMA_XFER_EXEC_CONTINUOUS;
     dmaConfig.TransferConfig      = &xferConfig;
+
+    if( DCMI_BUFFER_CIRCULAR == dcmi_Instance.Config.BufferMode )
+    {
+        dmaConfig.TransferExecMode = GPDMA_XFER_EXEC_CONTINUOUS;
+    }
+    else
+    {
+        /* DCMI_BUFFER_LINEAR: one frame, the channel stops after it */
+        dmaConfig.TransferExecMode = GPDMA_XFER_EXEC_BLOCKING;
+    }
+
     dmaConfig.TransfersCount      = 1u;
     dmaConfig.XferListAccessMode  = GPDMA_TRANSFER_LIST_ACCESS_SINGLE;
     dmaConfig.XferList            = &dcmi_DmaXferList;
@@ -1168,8 +1178,9 @@ static dcmi_RequestState_t DcmiPriv_Dma_Init( void )
 
 
 /**
- * \brief Disables the Gpdma channel interrupt (channel configuration is kept, see
- *        \ref DcmiPriv_Dma_Init).
+ * \brief Releases the Gpdma channel (deinitialized, interrupt disabled): the next capture after
+ *        a new \ref Dcmi_Init configures the channel again with the new configuration (channel,
+ *        priority, buffer mode, see \ref DcmiPriv_Dma_Init).
  *
  * \return DCMI_REQUEST_OK on success (also if no channel was initialized), DCMI_REQUEST_ERROR
  *         otherwise.
@@ -1182,7 +1193,7 @@ static dcmi_RequestState_t DcmiPriv_Dma_Deinit( void )
     {
         const gpdma_PeriphId_t  dmaPeriph = (gpdma_PeriphId_t)dcmi_Instance.Config.DmaPeriphId;
         const gpdma_ChannelId_t dmaChan   = (gpdma_ChannelId_t)dcmi_Instance.Config.DmaChannelId;
-        gpdma_RequestState_t     dmaState  = Gpdma_Set_ChannelInactive( dmaPeriph, dmaChan );
+        gpdma_RequestState_t     dmaState  = Gpdma_Deinit( dmaPeriph, dmaChan );
 
         if( GPDMA_REQUEST_OK == dmaState )
         {
@@ -1190,12 +1201,13 @@ static dcmi_RequestState_t DcmiPriv_Dma_Deinit( void )
         }
         else
         {
-            /* Channel could not be disabled */
+            /* Channel could not be deinitialized */
         }
 
         if( GPDMA_REQUEST_OK == dmaState )
         {
-            retState = DCMI_REQUEST_OK;
+            dcmi_DmaChannelInit = DCMI_FUNCTION_INACTIVE;
+            retState            = DCMI_REQUEST_OK;
         }
         else
         {

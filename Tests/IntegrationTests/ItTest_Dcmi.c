@@ -27,12 +27,15 @@
 /* ============================= INCLUDES =================================== */
 #include "unity.h"                          /* Unity testing framework        */
 #include "IntegrationTesting.h"             /* Integration testing on target  */
+#include "Stm32.h"                          /* DCMI registers definition      */
 #include "Dcmi_Port.h"                      /* Module under test              */
 /* ============================= TYPEDEFS =================================== */
 
 /* ======================= FORWARD DECLARATIONS ============================= */
 
+#if defined(DCMI)
 static dcmi_RequestState_t ItDcmi_Get_MinimalConfig( dcmi_Config_t * const config );
+#endif /* DCMI */
 
 /* ========================= SYMBOLIC CONSTANTS ============================= */
 
@@ -48,7 +51,9 @@ static dcmi_RequestState_t ItDcmi_Get_MinimalConfig( dcmi_Config_t * const confi
 /* ========================== LOCAL VARIABLES =============================== */
 
 /** Frame buffer used by the capture start test (DMA reachable, static - not on the test stack) */
+#if defined(DCMI)
 static dcmi_Pixel_t itDcmi_FrameBuffer[ IT_DCMI_BUFFER_SIZE_BYTE ];
+#endif /* DCMI */
 
 /* ============================= TEST SETUP ================================= */
 
@@ -73,11 +78,11 @@ void tearDown( void )
  *
  * \return DCMI_REQUEST_OK on success, DCMI_REQUEST_ERROR otherwise.
  */
+#if defined(DCMI)
 static dcmi_RequestState_t ItDcmi_Get_MinimalConfig( dcmi_Config_t * const config )
 {
     dcmi_RequestState_t retState = Dcmi_Get_DefaultConfig( config );
 
-#if defined(DCMI)
     if( DCMI_REQUEST_OK == retState )
     {
         config->SyncMode    = DCMI_SYNC_EMBEDDED;
@@ -89,10 +94,10 @@ static dcmi_RequestState_t ItDcmi_Get_MinimalConfig( dcmi_Config_t * const confi
     {
         /* Default configuration itself failed, nothing else to fill */
     }
-#endif /* DCMI */
 
     return ( retState );
 }
+#endif /* DCMI */
 
 /* =============================== TESTS ==================================== */
 
