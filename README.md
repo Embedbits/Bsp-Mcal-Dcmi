@@ -14,7 +14,11 @@ This README is the landing page and the **specification of the interface** (mast
 own README with everything that is specific to the family: the instances of the device, their settings and the status of
 the implementation.
 
-> **Status: design.** No implementation exists yet, the interface below is a proposal. Stories and branches follow.
+> **Status: STM32H5 and STM32H7 implemented (`Dev/STM32H5`, `Dev/STM32H7`).** STM32H7: unit tests pass
+> on 7 STM32H7 lines, integration tests (without a camera) pass on NUCLEO-H7A3ZI-Q and NUCLEO-H755ZI-Q,
+> see [STM32H7 implementation](#stm32h7-implementation). Deviations from this specification
+> (frame-ready signalling through the DMA transfer complete interrupt instead of DCMI_RIS.FRAME_RIS,
+> the frame size limit of the DMA) are documented at the top of `Dcmi.c`.
 
 ---
 
@@ -69,13 +73,13 @@ master.
 
 | Family | Branch | Interface | Status |
 |---|---|---|---|
-| STM32H5 | `Dev/STM32H5` | `DCMI` on all lines except STM32H503: 8 / 10 / 12 / 14-bit bus, hardware and embedded synchronization, snapshot and continuous, crop, YCbCr 4:2:2, RGB565, monochrome / Bayer, JPEG; shares the pins with the `PSSI` (only one of them can be used) | planned (first) |
+| STM32H5 | `Dev/STM32H5` | `DCMI` on H523/H533/H562/H563/H573/H5E4/H5E5/H5F4/H5F5 (missing on H503/H543/H553, confirmed from the CMSIS headers; every function checks `defined(DCMI)` and only returns `DCMI_REQUEST_ERROR` there): 8 / 10 / 12 / 14-bit bus, hardware and embedded synchronization, snapshot and continuous, crop, YCbCr 4:2:2, RGB565, monochrome / Bayer, JPEG (JPEG mode accepted by the interface, not covered by the test set, no JPEG source on the test board); shares the pins, the RCC enable and the Gpdma request with the `PSSI` (only one of them can be used) | implemented |
 | STM32U5 | `Dev/STM32U5` | `DCMI` on the lines that have it | planned |
-| STM32H7 | `Dev/STM32H7` | `DCMI` | planned |
+| STM32H7 | `Dev/STM32H7` | `DCMI` on every classic line (none on STM32H7R / STM32H7S, which have the DCMIPP: every function returns `DCMI_REQUEST_ERROR` there); the frame moved by a DMA1 / DMA2 stream (up to 65535 words), no cache maintenance; on STM32H72x / H73x / H7A3 / H7B0 / H7B3 the RCC enable, the interrupt line and the DMA request are shared with the `PSSI`; see [STM32H7 implementation](#stm32h7-implementation) | implemented |
 | STM32F7 | `Dev/STM32F7` | `DCMI` | planned |
 | STM32F4 | `Dev/STM32F4` | `DCMI` on the F407 / F417 / F427 / F429 / F437 / F439 / F446 / F469 / F479 lines | planned |
 | STM32L4 | `Dev/STM32L4` | `DCMI` on the lines that have it | planned |
-| STM32G4, STM32U3 | `Dev/STM32G4`, `Dev/STM32U3` | no DCMI on the device - the module is a stub that returns `DCMI_REQUEST_ERROR` | planned |
+| STM32G4, STM32U3 | `Dev/STM32G4`, `Dev/STM32U3` | no DCMI on the device - every function checks the peripheral and returns `DCMI_REQUEST_ERROR` | planned |
 
 A function without a meaning in a family stays in the interface, returns `DCMI_REQUEST_ERROR` and suppresses the unused
 parameters (for example the 12 / 14-bit bus on a 10-bit interface, the JPEG mode of a device without it).
@@ -178,8 +182,9 @@ dcmiConfig.BufferMode  = DCMI_BUFFER_CIRCULAR;
 - **Rcc** - peripheral clock and reset
 - **Nvic** - interrupt
 - **Gpio** - pixel clock, synchronization and data pins
-- **Gpdma** - DMA transfer of the frame into the memory
-- **Cache** - the data cache maintenance of the frame buffer on the families that have it
+- **Gpdma** - DMA transfer of the frame into the memory (STM32H5)
+- **Dma** - DMA transfer of the frame into the memory by a DMA1 / DMA2 stream (STM32H7)
+- **Cache** - the data cache maintenance of the frame buffer (STM32H5; STM32H7: no cache maintenance, see below)
 - **RAL (Register Abstraction Layer)** - used internally to access the registers
 
 All mandatory RCC, NVIC, GPIO and DMA configurations are handled internally.
@@ -214,8 +219,8 @@ The module follows the common rules of the MCAL layer, so that it behaves like t
   configuration structure, the same request and the same callbacks (error, half transfer, transfer complete).
 - **Flags and states are enums of the module** (`dcmi_FunctionState_t`, `dcmi_FlagState_t`), the limits and the constants are
   named, there are no magic numbers in the interface.
-- **Unsupported functions stay.** A function without a meaning in a family keeps its signature, suppresses the unused
-  parameters and returns `DCMI_REQUEST_ERROR`.
+- **Every function stays in the interface.** A function without a meaning in a family, or on a device without the
+  peripheral, keeps its signature, suppresses the unused parameters and returns `DCMI_REQUEST_ERROR`.
 - **Documentation.** Every function and type has a Doxygen description, the main header has the `\defgroup`.
 
 ---
@@ -246,6 +251,45 @@ target_link_libraries( User_Lib PRIVATE Dcmi_Lib )
 1. Link `Dcmi_Lib` to your CMake library.
 2. Include `Dcmi_Port.h` in your project.
 3. Configure the module as needed for your hardware.
+
+---
+
+## STM32H7 implementation
+
+Branch `Dev/STM32H7`, library `Dcmi_Lib`. The port of the STM32H5 module (the same interface; RM0433, RM0399, RM0455, RM0468
+chapter DCMI, the same registers as STM32H5), based on `Dev/STM32H5` with the fixes AB#2409 (the buffer mode is applied, the
+DMA is released by `Dcmi_Deinit`) and AB#2410. Status: implemented. The unit tests (46 cases) pass on STM32H723, H743, H755,
+H7A3, H7B3, H7R3 and H7S7. The integration tests (no camera) pass on NUCLEO-H7A3ZI-Q and NUCLEO-H755ZI-Q; the firmware also
+builds for STM32H723, H743 and H7S3. No DCMI erratum is listed in ES0392, ES0445, ES0478 and ES0491.
+
+### Not verified
+
+The boards of the IT agent carry no camera: the capture of a real frame (the synchronization, the DMA transfer of the pixels, the
+frame / line / VSYNC callbacks, the overrun, the crop and the selection on real data) is verified by the unit tests only.
+
+### Device lines
+
+| Lines | DCMI | RCC / interrupt / DMA request |
+|---|---|---|
+| STM32H742 / H743 / H745 / H747 / H750 / H753 / H755 / H757 | yes | `RCC_PERIPH_DCMI`, `NVIC_PERIPH_IRQ_DCMI`, `DMA_REQ_DCMI` |
+| STM32H723 / H725 / H730 / H733 / H735, H7A3 / H7B0 / H7B3 | yes | `RCC_PERIPH_DCMI_PSSI`, `NVIC_PERIPH_IRQ_DCMI_PSSI`, `DMA_REQ_DCMI_PSSI` (shared with the PSSI) |
+| STM32H7R3 / H7R7 / H7S3 / H7S7 | no (DCMIPP) | - |
+
+- **Frame transfer.** One stream of DMA1 / DMA2 (`DmaPeriphId` = `DMA_PERIPH_1` / `DMA_PERIPH_2`, `DmaChannelId` = `DMA_STREAM_0`
+  ... `DMA_STREAM_7`, `DmaPriority`; default DMA1 stream 0) moves `DCMI_DR` into the frame buffer with 32-bit transfers. The
+  stream is configured at every `Dcmi_Set_CaptureStart` (the buffer can change), `DCMI_BUFFER_LINEAR` selects the normal mode
+  (one frame), `DCMI_BUFFER_CIRCULAR` the circular mode (the stream restarts the buffer at every frame). The transfer complete
+  interrupt of the stream is the frame-ready signal, the transfer error is reported as `DCMI_ERROR_DMA`.
+- **Frame size.** One stream transfer moves up to 65535 words (262140 byte, `DMA_SxNDTR`), e.g. a QVGA RGB565 frame (153600
+  byte); a larger frame needs the double buffer mode of the stream, which the Dma module does not offer: `Dcmi_Set_CaptureStart`
+  rejects it.
+- **Buffer.** No cache maintenance (as decided for the STM32H7 ports): the frame buffer is in a region the DMA1 / DMA2 can reach
+  (AXI SRAM or SRAM1 ... SRAM3, not the DTCM) that is non-cacheable (MPU region of the application) or the application
+  invalidates the range before it reads the frame. The size is a multiple of 4.
+- **Sharing with the PSSI.** On the DCMI_PSSI lines one RCC enable, one interrupt line and one DMA request serve both
+  interfaces: only one of the Dcmi and Pssi modules can be used at a time (the Pssi module is not ported yet).
+- **Register fields.** The CMSIS headers of STM32H7 define `DCMI_CR.EDM` and `DCMI_CR.FCRC` only as single bits; the module
+  has its own field constants (RM0433).
 
 ---
 
